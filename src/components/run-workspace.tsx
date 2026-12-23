@@ -153,7 +153,7 @@ export function RunWorkspace({ run, onBack, onApprove, onCancel, onRetry, busy }
   const showResult = !active && run.status !== "awaiting_approval" && (Boolean(run.result || run.attempts.length) || failed);
   return <main className={`workspace ${active ? "is-processing" : ""}`}>
     {!showResult && <div className="workspace-topline"><button className="text-button" onClick={onBack}><ArrowLeft size={14} />New research</button>{!active && <a className="text-button" href={run.sourceUrl} target="_blank" rel="noreferrer">Read paper<ArrowUpRight size={13} /></a>}</div>}
-    {active ? <ProcessView run={run} onCancel={onCancel} busy={busy} /> : showResult ? <>{run.errorCode === "river_out_of_credit" && <CreditAlert />}<ResultView run={run} onBack={onBack} onRetry={onRetry} busy={busy} /></> : <div className="research-sheet stage-enter">
+    {active ? <ProcessView run={run} onCancel={onCancel} busy={busy} /> : showResult ? <>{run.errorCode === "river_out_of_credit" && <CreditAlert />}<ResultView key={run.id} run={run} onBack={onBack} onRetry={onRetry} busy={busy} /></> : <div className="research-sheet stage-enter">
       <p className="paper-byline">{run.paper?.title || run.title}</p>
       {run.errorCode === "river_out_of_credit" && <CreditAlert />}
       {run.mode === "example" && <p className="example-note">Recorded example. These are measurements from a previous experiment.</p>}

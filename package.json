@@ -23,6 +23,7 @@
     "@nodeops-createos/sandbox": "latest",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.118.0",
+    "katex": "^0.19.1",
     "lucide-react": "latest",
     "next": "latest",
     "pdfkit": "^0.17.2",
