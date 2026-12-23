@@ -63,6 +63,14 @@
 .outcome-empty > p { color: var(--muted); font-size: 14px; line-height: 1.8; margin-bottom: 24px; }
 .detail-error { color: #e7aa96; overflow-wrap: anywhere; }
 .source-claim { padding: 14px 0; }
+.extracted-claims { width: 100%; margin: 32px auto 0; text-align: left; overflow-wrap: anywhere; }
+.process-view .extracted-claims { max-width: 860px; }
+.extracted-claims h2 { margin: 0 0 6px; font-size: 21px; font-weight: 600; letter-spacing: -.015em; }
+.extracted-claims .source-claim > span { font-size: 12px; color: var(--muted); font-weight: 600; }
+.extracted-claims p { margin: 5px 0 8px; font-size: 15px; line-height: 1.55; }
+.extracted-claims details { color: var(--muted); font-size: 13px; line-height: 1.6; }
+.extracted-claims summary { cursor: pointer; width: fit-content; }
+.extracted-claims summary:hover { text-decoration: underline; }
 .source-claim + .source-claim { border-top: 1px solid var(--line); }
 .source-claim blockquote { border-left: 2px solid #555; margin: 15px 0; padding: 0 0 0 18px; color: var(--muted); font-family: var(--sans); }
 .source-claim cite { display: block; font: 9px var(--mono); margin-top: 12px; }

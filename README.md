@@ -49,8 +49,8 @@ flowchart LR
 flowchart LR
     U((User)) --> FE["Next.js frontend<br/>Vercel"]
     FE -- auth --> SB[(Supabase)]
-    FE -- proxy --> BE["Node backend<br/>Railway + SQLite"]
-    BE --> RV["River LLM<br/>GLM-5.3-Flash"]
+    FE -- proxy --> BE["Node backend<br/>Altare + SQLite"]
+    BE --> RV["River LLM<br/>DeepSeek V4.1 Flash"]
     BE --> CO["CreateOS sandbox pool<br/>3 × Python 3.13 + SciPy stack"]
 ```
 
@@ -92,6 +92,8 @@ npm run dev                  # web on :3000, backend on :4000
 | `NEXT_PUBLIC_APP_URL` | frontend | Public frontend URL |
 | `TRACE_BACKEND_URL` | frontend | Backend URL (server-only) |
 | `RIVER_API_KEY` | backend | River API key |
+| `RIVER_MODEL` | backend | Optional River model override. Defaults to `deepseek-ai/DeepSeek-V4.1-Flash-1214` |
+| `CREATEOS_SANDBOX_API_KEY` | backend | Sandbox API key. Takes precedence over the Stripe Projects key |
 | `CREATEOS_PROJECT_API_KEY` | backend | CreateOS key from Stripe Projects |
 | `CREATEOS_SANDBOX_ID` | backend | Base sandbox to fork the pool from |
 | `TRACE_SANDBOX_POOL_SIZE` | backend | Shared sandboxes, default `3` |
@@ -108,6 +110,29 @@ In Supabase, enable email/password auth and add `http://localhost:3000/auth/call
 <details>
 <summary><b>☁️ Deploy</b></summary>
 
+**Backend → Altare**
+
+Production uses one [Docker App](https://docs.altare.gg/apps/docker) named `trace-backend` in Philadelphia. Its public health check is [trace-backend.go.altare.global/healthz](https://trace-backend.go.altare.global/healthz). The app uses `node:24-bookworm`, port `4000`, and a persistent data folder at `/data` with `TRACE_DATA_DIR=/data`. Keep that folder when changing the image.
+
+The start command checks out a pinned GitHub commit, builds the backend as the Node user on first start, and reuses the build on restarts. Pushing to GitHub alone does not update this instance. To release a new commit, wait for active runs to finish and take a backup. Under **Settings → Image**, replace the full commit SHA in the start command and change every matching short revision in the build directory names to the new short SHA. Keep the previous command for rollback. Save and check the public health URL and the signed-in frontend.
+
+**Alternative setup with Altare GitHub App Hosting**
+
+1. In the [Altare console](https://console.altare.gg/), choose **Apps → New app → GitHub repository**. Use `https://github.com/birukabza/trace`, branch `main`, and the repository root. The root contains both apps, so override the detected Next.js commands.
+
+   | [App Hosting setting](https://docs.altare.gg/apps) | Value |
+   | --- | --- |
+   | Runtime | Node.js 24 |
+   | Install | `npm ci --include=dev` |
+   | Build | `npm run build:backend` |
+   | Start | `npm run start:backend` |
+   | Health check | `/healthz` |
+
+2. Run one always-on instance. Leave `PORT` to Altare. Disable pull request previews for the worker and keep its credentials in production variables only.
+3. On the deployment machine, run `node scripts/altare-env.mjs` to check the required keys. To paste the variables in bulk from Windows PowerShell, run `node scripts/altare-env.mjs --copy`. This puts secrets on the clipboard. Paste only into the app's production variable editor and clear the clipboard afterward. The helper sets `FRONTEND_URL` to `https://trace-two-livid.vercel.app`. Adjust it if the frontend changes.
+4. SQLite and source files default to `./data`. Confirm persistence before relying on run history across deployments. For an explicit persistent folder, build `Dockerfile.backend`, publish the image to a registry and use [Altare Docker Apps](https://docs.altare.gg/apps/docker) with port `4000` and **Data folder** `/data`.
+5. Verify the app's HTTPS address returns `{"ok":true}` at `/healthz` and HTTP 401 at `/api/health` without credentials. HTTP 503 there means Supabase authentication needs configuration.
+
 **Backend → Railway**
 1. Deploy the repo with `Dockerfile.backend`.
 2. Attach a volume at `/data`, keep 1 replica, health check `/healthz`.
@@ -115,7 +140,7 @@ In Supabase, enable email/password auth and add `http://localhost:3000/auth/call
 
 **Frontend → Vercel**
 1. Import the repo as a Next.js project on Node 24.x.
-2. Set the frontend variables, pointing `TRACE_BACKEND_URL` at Railway.
+2. Set the frontend variables, including the backend HTTPS origin as `TRACE_BACKEND_URL` in Production, then redeploy the frontend.
 3. Add your Vercel domain to Supabase's Site URL and redirect URLs.
 
 </details>

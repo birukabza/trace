@@ -3,6 +3,7 @@
 import { ChevronRight } from "lucide-react";
 import type { Run } from "@/lib/types";
 import { AgentWorkbench } from "./agent-workbench";
+import { ExtractedClaims } from "./extracted-claims";
 import { parseMeasurements } from "@/lib/measurements";
 import { RESEARCH_LIMITS } from "@/lib/capabilities";
 import { parseProject } from "@/lib/project";
@@ -82,6 +83,7 @@ function organize(metrics: Metric[]) {
 
 /** Older runs may hold raw sandbox errors; show them in plain language. */
 function readableError(error?: string) {
+  if (error && /createos.*(invalid api key|401)/i.test(error)) return "CreateOS rejected the sandbox key. The site owner needs to update it before this experiment can run.";
   if (error && /waiting for the expected state|sandbox is (not running|paused)/i.test(error)) return "The sandbox did not start, so the experiment could not run. Your experiment is saved. Press \"Run it again\" in a minute.";
   if (error && /exhausted its response budget/i.test(error)) return "The agent ran out of room while writing its answer, so no experiment was written. This is now handled automatically. Press \"Try again\".";
   return error;
@@ -132,7 +134,7 @@ export function ResultView({ run, onBack, onRetry, busy }: { run: Run; onBack: (
     <header className="rv-hero">
       <p className="rv-eyebrow">{status}{run.mode === "example" ? " · Recorded example" : ""}</p>
       <h1>{run.paper?.title || run.title}</h1>
-      {run.plan && <p className="rv-question"><span>Question tested</span>{run.plan.summary || run.plan.title}</p>}
+      {run.plan && <p className="rv-question"><span>{run.attempts.length ? "Question tested" : "Planned question"}</span>{run.plan.summary || run.plan.title}</p>}
       <p className="rv-outcome">{outcome}</p>
       <div className="rv-actions">
         {canRetry && <button className="rv-button" onClick={onRetry} disabled={busy}>{invalidOutput ? "Repair the output" : run.plan ? "Run it again" : "Try again"}</button>}
@@ -146,6 +148,8 @@ export function ResultView({ run, onBack, onRetry, busy }: { run: Run; onBack: (
         <div><dt>Total time</dt><dd>{duration(elapsed)}</dd></div>
       </dl>
     </header>
+
+    <ExtractedClaims run={run} />
 
     {comparisons.length > 0 && <section className="rv-block">
       <h2>Compared with the paper</h2>
@@ -174,7 +178,7 @@ export function ResultView({ run, onBack, onRetry, busy }: { run: Run; onBack: (
     </section>}
 
     {run.plan && <section className="rv-block">
-      <h2>How it was tested</h2>
+      <h2>{run.attempts.length ? "How it was tested" : "Experiment plan"}</h2>
       <p className="rv-note">{SCOPE[run.plan.scope]}.</p>
       <div className="rv-grid">
         <div><h3>Hypothesis</h3><p>{run.plan.hypothesis}</p></div>

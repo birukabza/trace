@@ -168,7 +168,10 @@ export function isRiverCreditResponse(status: number, body: string) {
 // Reasoning tokens count toward the output cap. Long papers and multi-file
 // projects need room; if a response still runs out, retry once with lighter
 // reasoning so more of the budget goes to the answer itself.
-const RESPONSE_BUDGETS = [
+const RESPONSE_BUDGETS = MODEL.startsWith("deepseek-ai/DeepSeek-V4.1-Flash") ? [
+  { reasoning: "low", maxTokens: 65_536 },
+  { reasoning: "none", maxTokens: 65_536 },
+] as const : [
   { reasoning: "high", maxTokens: 65_536 },
   { reasoning: "medium", maxTokens: 65_536 },
 ] as const;

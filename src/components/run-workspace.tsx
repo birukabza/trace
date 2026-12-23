@@ -9,6 +9,7 @@ import { RESEARCH_LIMITS } from "@/lib/capabilities";
 import { AgentWorkbench } from "./agent-workbench";
 import { AgentConsole } from "./agent-console";
 import { ResultView } from "./result-view";
+import { ExtractedClaims } from "./extracted-claims";
 import { parseMeasurements } from "@/lib/measurements";
 
 export const ACTIVE_STATUSES: RunStatus[] = ["analyzing", "queued", "running", "repairing"];
@@ -112,7 +113,7 @@ function processPhase(run: Run): ProcessPhase {
     return { title: run.attempts.length ? "Testing the fix." : "Putting the claim to the test.", description: run.attempts.length ? "Running the revised code in the sandbox." : "Running the generated experiment in the sandbox.", orb: "working", step: 2 };
   }
   return run.events.some(event => event.stage === "source")
-    ? { title: "Writing a focused experiment.", description: "Choosing a testable claim and turning the method into code.", orb: "shaping", step: 1 }
+    ? { title: "Extracting claims and writing code.", description: "Claims will appear here once the agent returns its plan and Trace checks the quotes against the source.", orb: "shaping", step: 1 }
     : { title: "Getting to know your paper.", description: "Reading the source and following its ideas.", orb: "searching", step: 0 };
 }
 
@@ -125,6 +126,7 @@ export function ProcessView({ run, onCancel, busy }: { run?: Run; onCancel?: () 
     <div key={key} className="process-copy stage-enter" role="status" aria-live="polite" aria-atomic="true"><h1>{phase.title}</h1><p>{phase.description}</p></div></div>
     {run && <>
       <ol className="phase-trail" aria-label="Investigation progress">{["Read", "Write", run.status === "repairing" ? "Repair" : "Run"].map((label, index) => <li key={index} aria-current={index === phase.step ? "step" : undefined} className={index < phase.step ? "phase-done" : ""}>{index < phase.step ? <Check size={10} aria-hidden="true" /> : <span aria-hidden="true" />}{label}</li>)}</ol>
+      <ExtractedClaims run={run} />
       <AgentConsole key={`console-${run.id}`} run={run} />
       {!(run.plan?.datasets?.length && !run.datasets?.codeWritten) && <AgentWorkbench key={run.id} run={run} />}
       <details className="agent-inspection product-disclosure"><summary>Research context<ChevronDown size={13} aria-hidden="true" /></summary><div className="product-disclosure-body">
@@ -157,11 +159,11 @@ export function RunWorkspace({ run, onBack, onApprove, onCancel, onRetry, busy }
       {run.mode === "example" && <p className="example-note">Recorded example. These are measurements from a previous experiment.</p>}
       {run.status === "awaiting_approval" ? <><Protocol run={run} onApprove={onApprove} busy={busy} /><button className="text-button review-cancel" onClick={onCancel} disabled={busy}>Cancel experiment</button></> : <div className="outcome-empty"><ProcessOrb state={failed ? "shaping" : "breathing"} label={failed ? "Experiment stopped" : "Research paused"} still /><h1>{failed ? "We could not finish this one." : "You stopped this investigation."}</h1><p>{failed ? "No result is available. The details below explain where it stopped." : "You can start again whenever you are ready."}</p><button className="secondary-button" onClick={onBack}>Start a new investigation<ArrowRight size={14} /></button></div>}
       {(failed || invalidOutput) && run.plan && <div className="retry-protocol"><p>{invalidOutput ? "The process ran, but its output needs correction. Retry the unchanged experiment with automatic output validation and repair." : "The saved experiment and its evidence are kept. You can start a fresh attempt."}</p><button className="secondary-button" onClick={onRetry} disabled={busy}>{invalidOutput ? "Repair measurement output" : "Try again"}<ArrowRight size={14} /></button></div>}
+      <ExtractedClaims run={run} />
       <details className="quiet-disclosure research-details"><summary>Research details<ChevronDown size={15} /></summary><div className="disclosure-body">
         {run.error && <p className="detail-error">{run.error}</p>}
         <SourceCoverage run={run} />
         {run.status !== "awaiting_approval" && run.plan && <details className="quiet-disclosure"><summary>The experiment<ChevronDown size={14} /></summary><Protocol run={run} onApprove={onApprove} busy={busy} /></details>}
-        {run.claims.length > 0 && <details className="quiet-disclosure"><summary>Claims & sources<ChevronDown size={14} /></summary><div className="disclosure-body">{run.claims.map(claim => <article className="source-claim" key={claim.id}><p>{claim.text}</p>{claim.evidenceQuote && <blockquote>{claim.evidenceQuote}<cite>{claim.sourceLocation}</cite></blockquote>}</article>)}</div></details>}
         <details className="quiet-disclosure"><summary>Activity<ChevronDown size={14} /></summary><div className="disclosure-body"><ActivityLog run={run} /></div></details>
       </div></details>
     </div>}

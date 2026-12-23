@@ -1,5 +1,5 @@
 import { RESEARCH_LIMITS } from "../capabilities";
-export const MODEL = "zai-org/GLM-5.3-Flash";
+export const MODEL = process.env.RIVER_MODEL?.trim() || "deepseek-ai/DeepSeek-V4.1-Flash-1214";
 export const SANDBOX_ID = process.env.CREATEOS_SANDBOX_ID || "sb-01m55qb3gva6rqykqgn42t091q";
 export const SANDBOX_URL = "https://api-eu.sb.createos.sh";
 
