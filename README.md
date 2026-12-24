@@ -168,6 +168,6 @@ Good first areas: new source types, richer reports, and more numerical checks.
 
 <div align="center">
 
-Built for the CreateOS × Stripe hackathon · ⭐ Star the repo if it helped you
+⭐ Star the repo if Trace helped you.
 
 </div>
