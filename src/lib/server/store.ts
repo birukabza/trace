@@ -43,6 +43,12 @@ export class RunStore {
   savePoolSandbox(slot: number, sandboxId: string) {
     this.db.prepare("INSERT INTO pool_slots (slot,sandbox_id) VALUES (?,?) ON CONFLICT(slot) DO UPDATE SET sandbox_id=excluded.sandbox_id").run(slot, sandboxId);
   }
+  savedPoolSlots(): number[] {
+    return this.db.prepare("SELECT slot FROM pool_slots").all().map(row => Number(row.slot));
+  }
+  forgetPoolSandbox(slot: number, sandboxId: string) {
+    this.db.prepare("DELETE FROM pool_slots WHERE slot = ? AND sandbox_id = ?").run(slot, sandboxId);
+  }
   get(id: string): Run | undefined {
     const row = this.db.prepare("SELECT body FROM runs WHERE id = ?").get(id) as { body: string } | undefined;
     return row ? JSON.parse(row.body) as Run : undefined;

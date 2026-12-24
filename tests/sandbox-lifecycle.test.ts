@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { CreateosSandboxClient, type ForkSandboxRequest, type Sandbox } from "@nodeops-createos/sandbox";
-import { createExperimentSandbox, isSandboxQuotaError, releaseExperimentSandbox, type ExperimentSandboxMetadata } from "../src/lib/server/sandbox";
+import { createExperimentSandbox, destroyPoolSandbox, isSandboxQuotaError, preparePoolSandbox, releaseExperimentSandbox, type ExperimentSandboxMetadata } from "../src/lib/server/sandbox";
 import { SANDBOX_ID } from "../src/lib/server/config";
 
 test("only a confirmed concurrency quota rejection can trigger capacity recovery", () => {
@@ -63,6 +63,38 @@ async function withClient<T>(base: unknown, action: () => Promise<T>) {
     else process.env.CREATEOS_SANDBOX_API_KEY = previous;
   }
 }
+
+test("idle cleanup verifies the stored ID and slot and protects the base sandbox", async () => {
+  const calls: string[] = [];
+  const box = {
+    id: "worker", status: "paused", data: { envs: ["TRACE_POOL_SLOT_1"] },
+    async destroy() { calls.push("destroy"); },
+    async waitUntilDestroyed() { calls.push("confirmed"); },
+  };
+  await withClient(box, async () => {
+    await assert.rejects(destroyPoolSandbox(1, SANDBOX_ID));
+    await assert.rejects(destroyPoolSandbox(1, "other"));
+    await assert.rejects(destroyPoolSandbox(2, "worker"));
+    await destroyPoolSandbox(1, "worker");
+    box.status = "destroyed";
+    await destroyPoolSandbox(1, "worker");
+    assert.deepEqual(calls, ["destroy", "confirmed"]);
+  });
+});
+
+test("cancellation during creation preserves the worker ID for idle cleanup", async t => {
+  const controller = new AbortController();
+  t.mock.method(CreateosSandboxClient.prototype, "createSandbox", async () => {
+    controller.abort();
+    return { id: "new-worker" };
+  });
+  let saved: string | undefined;
+  await withClient({}, async () => {
+    await assert.rejects(preparePoolSandbox(1, undefined, controller.signal,
+      () => controller.signal.throwIfAborted(), id => { saved = id; }), /abort/i);
+    assert.equal(saved, "new-worker");
+  });
+});
 
 test("experiment fork restores base, verifies restriction, and pauses after cancellation", async () => {
   const f = fixture();

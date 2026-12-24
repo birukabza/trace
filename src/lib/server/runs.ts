@@ -7,7 +7,7 @@ import { readSource, validateSourceUrl } from "./sources";
 import { RiverCreditError, RIVER_OUT_OF_CREDIT, storedPlan, datasetChoicePrompt, datasetChoiceSchema, dataCodePrompt, dataCodeSchema, analysisPrompt, analysisSchema, planSchema, repairPrompt, repairSchema, riverJson, resolveEvidenceClaims, sourceExcerpts } from "./river";
 import { configuration, createosCredentialSource, riverKey } from "./config";
 import { cleanupRunFiles, ensurePoolSandboxRunning, executeProject, fetchDatasets, type FetchFile, friendlySandboxError, holdExecutionLease, pauseExperimentSandbox, POOL_SIZE, preparePoolSandbox } from "./sandbox";
-import { acquireSlot, queuePosition, releaseSlot, slotsBusy } from "./pool";
+import { pool } from "./pool";
 import { runAgentLoop } from "./agent-loop";
 import { bundleProject, ENTRYPOINT, validateProject } from "../project";
 import { DATA_LIMITS, datasetSlug, describeCandidates, resolveDownload, searchDatasets } from "./datasets";
@@ -26,9 +26,13 @@ function store() {
   const value = runStore();
   if (!worker.recovered) {
     worker.recovered = true;
-    worker.execution = recoverInterruptedRuns(value, worker.controllers);
+    worker.execution = recoverInterruptedRuns(value, worker.controllers).then(() => pool.recover());
   }
   return value;
+}
+
+export function startWorker() {
+  store();
 }
 
 export function recoverInterruptedRuns(database: RunStore, controllers: Map<string, AbortController>, waitForRemote = (until: number) => holdExecutionLease(until - 65_000), pauseWorkspace = pauseExperimentSandbox) {
@@ -71,7 +75,7 @@ export function recoverInterruptedRuns(database: RunStore, controllers: Map<stri
 }
 
 function withQueue(run: Run): Run {
-  const position = run.status === "queued" ? queuePosition(run.id) : undefined;
+  const position = run.status === "queued" ? pool.position(run.id) : undefined;
   return position ? { ...run, queuePosition: position } : run;
 }
 export function getRun(id: string, ownerId: string) { const run = store().getOwned(id, ownerId); return run && withQueue(run); }
@@ -238,8 +242,8 @@ async function queueExecution(run: Run, signal: AbortSignal) {
   validateExecutableRun(run);
   if (!configuration().sandboxConfigured) throw new Error("The sandbox is not configured on the server.");
   transition(run, "queued");
-  addEvent(run, "queued", slotsBusy()
-    ? `Code ready. All ${POOL_SIZE} shared sandboxes are busy, so this investigation is waiting in line and will start automatically.`
+  addEvent(run, "queued", pool.busy()
+    ? "Code ready. Your investigation will start automatically when a sandbox is available."
     : "Code ready. Preparing a shared sandbox.");
   saveActive(run, signal);
   // Recovery after a restart must finish before new work reaches the sandboxes.
@@ -260,11 +264,12 @@ async function execute(run: Run, signal: AbortSignal) {
   let slot: number | undefined;
   let workspace: { id: string } | undefined;
   try {
-    slot = await acquireSlot(run.id, signal);
+    const assigned = await pool.acquire(run.id, signal);
+    slot = assigned;
     const progress = (message: string) => { addEvent(run, "workspace_progress", message); saveActive(run, signal); };
     progress(`Your turn. Connecting to shared sandbox ${slot} of ${POOL_SIZE}.`);
-    workspace = await preparePoolSandbox(slot, store().poolSandbox(slot), signal, progress);
-    store().savePoolSandbox(slot, workspace.id);
+    workspace = await preparePoolSandbox(slot, store().poolSandbox(slot), signal, progress,
+      id => store().savePoolSandbox(assigned, id));
     run.sandbox = { id: workspace.id, egressRestricted: true, poolSlot: slot };
     saveActive(run, signal);
     addEvent(run, "sandbox", `Using shared sandbox ${slot} with restricted external networking.`);
@@ -294,7 +299,7 @@ async function execute(run: Run, signal: AbortSignal) {
         transition(run, "repairing");
         addEvent(run, "repairing", `Inspecting execution and measurement feedback from attempt ${attempt} and repairing the implementation.`);
         saveActive(run, signal);
-        addEvent(run, "workspace_ready", "Keeping the isolated workspace ready while the agent diagnoses the feedback. It will pause after the experiment finishes.");
+        addEvent(run, "workspace_ready", "Keeping the workspace ready while the agent reviews the error.");
         saveActive(run, signal);
       },
       repair: async history => {
@@ -331,13 +336,13 @@ async function execute(run: Run, signal: AbortSignal) {
       comparisons: comparisons.length ? comparisons : undefined,
       limitations: [...run.plan!.limitations, "Measurements are produced by model-generated code. Independent implementation and protocol validation are still required.", comparisons.length ? "Matches are judged against tolerances bounded by fixed rules (at most 3% of the reported value), not by the model." : "No paper values were compared, so no matching verdict is assigned. A successful process is not proof of a scientific claim."],
     };
-    addEvent(run, "report", "Measurements saved. Preparing the evidence report and pausing the experiment workspace."); saveActive(run, signal);
+    addEvent(run, "report", "Measurements saved. Preparing the evidence report."); saveActive(run, signal);
   } catch (error) { failRun(run, error, signal); }
   finally {
     if (workspace) {
       try { await cleanupRunFiles(workspace.id, run.id); } catch { /* Files are tiny and uniquely named. */ }
     }
-    if (slot !== undefined) releaseSlot(slot);
+    if (slot !== undefined) pool.release(slot);
     const current = store().get(run.id);
     if (current?.status === "running" && current.result) {
       transition(current, "completed");

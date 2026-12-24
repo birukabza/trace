@@ -1,11 +1,12 @@
 import { createClient } from "@supabase/supabase-js";
 import { configuration } from "../src/lib/server/config";
-import { approveRun, cancelRun, createRun, getRun, listRuns } from "../src/lib/server/runs";
+import { approveRun, cancelRun, createRun, getRun, listRuns, startWorker } from "../src/lib/server/runs";
 import { pdfReport } from "../src/lib/server/pdf-report";
 import { createBackendHandler } from "./http";
 import { tokenAuthenticator } from "./auth";
 
 export function backendHandler() {
+  startWorker();
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   const supabase = url && key ? createClient(url, key, {

@@ -37,7 +37,7 @@ flowchart LR
 | 🎯 **Grounded claims** | Every claim quotes an exact excerpt from the source. |
 | 🔁 **Self-repair** | Up to 3 attempts, each one learning from the last error. |
 | 🔒 **Isolated runs** | Each attempt runs as a throwaway user with no network, plus memory, CPU, file and time limits. |
-| 🚦 **Fair queue** | 3 shared sandboxes; users see their place in line. |
+| 🚦 **Fair queue** | One on-demand worker by default. Users see their place in line. |
 | 📥 **Exportable** | Download the protocol, code, output and limitations as a report. |
 
 > [!NOTE]
@@ -51,7 +51,7 @@ flowchart LR
     FE -- auth --> SB[(Supabase)]
     FE -- proxy --> BE["Node backend<br/>Altare + SQLite"]
     BE --> RV["River LLM<br/>DeepSeek V4.1 Flash"]
-    BE --> CO["CreateOS sandbox pool<br/>3 × Python 3.13 + SciPy stack"]
+    BE --> CO["CreateOS on-demand worker<br/>Python 3.13 + SciPy stack"]
 ```
 
 ## 🧪 What it can test
@@ -67,7 +67,7 @@ flowchart LR
 
 ## 🚀 Quick start
 
-**You need:** Node 24, a [Supabase](https://supabase.com) project, a [River](https://river.ai) API key, and a CreateOS base sandbox with Python 3 with NumPy, SciPy, scikit-learn and pandas.
+You need Node 24, a [Supabase](https://supabase.com) project, a [River](https://river.ai) API key, and CreateOS sandbox access. Trace creates its own Python worker from the `devbox:1` image.
 
 ```bash
 git clone https://github.com/birukabza/trace.git && cd trace
@@ -78,7 +78,7 @@ stripe projects init
 stripe projects add createos/project
 stripe projects env --pull
 
-cp .env.example .env.local   # fill in Supabase, River and sandbox ID
+cp .env.example .env.local   # fill in Supabase and River credentials
 npm run dev                  # web on :3000, backend on :4000
 ```
 
@@ -95,15 +95,18 @@ npm run dev                  # web on :3000, backend on :4000
 | `RIVER_MODEL` | backend | Optional River model override. Defaults to `deepseek-ai/DeepSeek-V4.1-Flash-1214` |
 | `CREATEOS_SANDBOX_API_KEY` | backend | Sandbox API key. Takes precedence over the Stripe Projects key |
 | `CREATEOS_PROJECT_API_KEY` | backend | CreateOS key from Stripe Projects |
-| `CREATEOS_SANDBOX_ID` | backend | Base sandbox to fork the pool from |
-| `TRACE_SANDBOX_POOL_SIZE` | backend | Shared sandboxes, default `3` |
+| `CREATEOS_SANDBOX_ID` | backend | Optional legacy base sandbox ID, excluded from worker cleanup |
+| `TRACE_SANDBOX_POOL_SIZE` | backend | Maximum concurrent workers, default `1` (range 1–5) |
 | `TRACE_DATA_DIR` | backend | SQLite location, `/data` in production |
 | `FRONTEND_URL` | backend | Allowed frontend origin |
 
 In Supabase, enable email/password auth and add `http://localhost:3000/auth/callback**` as a redirect URL.
 
-> [!WARNING]
-> The base sandbox is copied into every worker. Keep credentials and private files out of it.
+**How Trace limits idle costs**
+
+Trace creates a worker with 2 vCPUs and 4 GiB of RAM when an experiment needs to run. Queued experiments reuse it in order. After two minutes with no work, Trace asks CreateOS to destroy the worker. The next experiment may take longer to start. Saved reports stay in SQLite. Temporary files and cached datasets disappear with the worker.
+
+Keep the backend running so it can perform cleanup. If it stops, CreateOS has a 15-minute auto-pause fallback. [Paused sandboxes still incur storage and memory charges](https://docs.createos.sh/docs/Sandbox/SDK/Explanation/Lifecycle/). On restart, Trace resumes cleanup for workers recorded in its database.
 
 </details>
 

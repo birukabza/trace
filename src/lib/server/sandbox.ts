@@ -203,31 +203,42 @@ export async function holdExecutionLease(started: number, now = Date.now(), wait
 }
 
 // ---------------------------------------------------------------------------
-// Shared worker pool. A fixed number of long-lived forks of the base sandbox
-// run every experiment, so the CreateOS quota never grows with traffic.
+// Shared workers are provisioned on demand and reused until the pool is idle.
 // Each run writes only its own /tmp/repro-<run>-<attempt>.py file, and the
 // numerical policy forbids file and process access, so runs cannot read or
 // change each other's data.
 // ---------------------------------------------------------------------------
 
-export const POOL_SIZE = Math.min(5, Math.max(1, Number(process.env.TRACE_SANDBOX_POOL_SIZE) || 3));
+export const POOL_SIZE = Math.min(5, Math.max(1, Math.floor(Number(process.env.TRACE_SANDBOX_POOL_SIZE) || 1)));
 const poolMarker = (slot: number) => `TRACE_POOL_SLOT_${slot}`;
 const SANDBOX_SHAPE = process.env.TRACE_SANDBOX_SHAPE || "s-2vcpu-4gb";
 const SANDBOX_ROOTFS = process.env.TRACE_SANDBOX_ROOTFS || "devbox:1";
 const LIVE_STATUSES = new Set(["creating", "forking", "running", "resuming", "pausing", "paused"]);
 
-const isPoolSandbox = (box: Sandbox, slot: number) => box.id !== SANDBOX_ID && LIVE_STATUSES.has(box.status) && Boolean(box.data.envs?.includes(poolMarker(slot)));
-
-async function findPoolSandbox(client: CreateosSandboxClient, slot: number, knownId: string | undefined, signal: AbortSignal): Promise<Sandbox | undefined> {
-  const request = { ...CONTROL_REQUEST, signal };
-  if (knownId) {
-    try {
-      const box = await client.getSandbox(knownId, request);
-      if (isPoolSandbox(box, slot)) return box;
-    } catch { /* Fall back to discovery below. */ }
+// Only operate on the ID in this backend's database. Other deployments can
+// share a CreateOS account and use the same slot numbers.
+async function savedSandbox(client: CreateosSandboxClient, slot: number, id: string, signal?: AbortSignal) {
+  if (id === SANDBOX_ID) throw new Error("The base sandbox cannot be a pool worker.");
+  let box: Sandbox;
+  try { box = await client.getSandbox(id, { ...CONTROL_REQUEST, signal }); }
+  catch (error) {
+    if (error instanceof Error && "statusCode" in error && error.statusCode === 404) return;
+    throw error;
   }
-  const boxes = await client.listSandboxes(request);
-  return boxes.find(box => isPoolSandbox(box, slot));
+  if (box.status === "destroyed") return;
+  if (box.id !== id || !box.data.envs?.includes(poolMarker(slot))) throw new Error("Unable to verify sandbox ownership.");
+  if (box.status === "destroying") {
+    await box.waitUntilDestroyed({ ...CONTROL_WAIT, signal });
+    return;
+  }
+  return box;
+}
+
+export async function destroyPoolSandbox(slot: number, id: string) {
+  const box = await savedSandbox(sandboxClient(), slot, id);
+  if (!box) return;
+  await box.destroy(CONTROL_REQUEST);
+  await box.waitUntilDestroyed(CONTROL_WAIT);
 }
 
 /** Destroys per-run forks left by the previous one-fork-per-run design. They hold CreateOS capacity the pool needs. */
@@ -252,12 +263,15 @@ export async function releaseLegacyForks(signal: AbortSignal): Promise<number> {
  * Creating is fast and does not depend on restoring a paused snapshot.
  */
 async function createPoolSandbox(client: CreateosSandboxClient, slot: number, signal: AbortSignal, onProgress: (message: string) => void | Promise<void>): Promise<Sandbox> {
-  const request = { ...CONTROL_REQUEST, signal };
   await onProgress(`Creating a fresh shared sandbox ${slot}.`);
-  const create = () => client.createSandbox({
-    shape: SANDBOX_SHAPE, rootfs: SANDBOX_ROOTFS, ingress_enabled: false, egress: EXPERIMENT_EGRESS,
-    envs: { [poolMarker(slot)]: "1" }, auto_pause_after_seconds: POOL_IDLE_SECONDS, disk_mib: 40_960,
-  }, request);
+  // Once submitted, finish receiving the ID even if the run is cancelled.
+  const create = () => {
+    signal.throwIfAborted();
+    return client.createSandbox({
+      shape: SANDBOX_SHAPE, rootfs: SANDBOX_ROOTFS, ingress_enabled: false, egress: EXPERIMENT_EGRESS,
+      envs: { [poolMarker(slot)]: "1" }, auto_pause_after_seconds: BACKUP_PAUSE_SECONDS, disk_mib: 40_960,
+    }, CONTROL_REQUEST);
+  };
   try { return await create(); }
   catch (error) {
     if (!isSandboxQuotaError(error)) throw error;
@@ -273,8 +287,9 @@ export class SandboxUnavailableError extends Error {
 }
 
 const START_TIMEOUT_MS = 100_000;
-// Long enough to stay awake while the agent repairs code between attempts.
-const POOL_IDLE_SECONDS = 900;
+// Crash fallback only. The pool destroys idle workers after two minutes.
+// A provider pause during a long command or repair would interrupt active work.
+const BACKUP_PAUSE_SECONDS = 900;
 
 /**
  * Wakes a sandbox and reports whether it reached "running". CreateOS can accept
@@ -309,23 +324,27 @@ async function retireSandbox(box: Sandbox) {
 }
 
 /** Returns a running, egress-verified pool sandbox for the slot, creating or replacing it if needed. */
-export async function preparePoolSandbox(slot: number, knownId: string | undefined, signal: AbortSignal, onProgress: (message: string) => void | Promise<void> = () => {}): Promise<{ id: string; forkedFrom: string }> {
+export async function preparePoolSandbox(slot: number, knownId: string | undefined, signal: AbortSignal, onProgress: (message: string) => void | Promise<void>, remember: (id: string) => void): Promise<{ id: string; forkedFrom: string }> {
   const client = sandboxClient();
   const request = { ...CONTROL_REQUEST, signal };
-  try { if (await releaseLegacyForks(signal)) await onProgress("Released old per-run workspaces from the previous version."); }
-  catch { /* Best effort; the fork path retries on a quota error. */ }
-  let box = await findPoolSandbox(client, slot, knownId, signal);
-  if (!box) box = await createPoolSandbox(client, slot, signal, onProgress);
+  const createWorker = async () => {
+    const worker = await createPoolSandbox(client, slot, signal, onProgress);
+    try { remember(worker.id); }
+    catch (error) { await retireSandbox(worker); throw error; }
+    return worker;
+  };
+  const saved = knownId && await savedSandbox(client, slot, knownId, signal);
+  let box = saved || await createWorker();
   await onProgress(`Starting shared sandbox ${slot}.`);
   if (!await startSandbox(box, signal)) {
     // A sandbox that will not wake is replaced automatically with a fresh copy.
     await onProgress(`Shared sandbox ${slot} did not start. Replacing it with a fresh one.`);
-    await retireSandbox(box);
-    box = await createPoolSandbox(client, slot, signal, onProgress);
+    await destroyPoolSandbox(slot, box.id);
+    box = await createWorker();
     await onProgress(`Starting the new shared sandbox ${slot}.`);
     if (!await startSandbox(box, signal)) { await retireSandbox(box); throw new SandboxUnavailableError(); }
   }
-  await box.setAutoPause(POOL_IDLE_SECONDS, request);
+  if (box.data.auto_pause_after_seconds !== BACKUP_PAUSE_SECONDS) await box.setAutoPause(BACKUP_PAUSE_SECONDS, request);
   const policy = await box.getEgress(request);
   if (policy.egress.length !== EXPERIMENT_EGRESS.length || !EXPERIMENT_EGRESS.every(rule => policy.egress.includes(rule))) {
     throw new Error("The shared sandbox network policy could not be verified. No experiment was executed.");
